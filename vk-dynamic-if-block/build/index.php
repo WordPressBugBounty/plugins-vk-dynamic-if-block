@@ -72,6 +72,16 @@ function vk_dynamic_if_block_render($attributes, $content)
                     $has_old_attributes = true;
                     break;
                 }
+            } elseif (is_bool($value)) {
+                // A value saved by the legacy toggle is treated as an old attribute only when it is true.
+                // false (as well as an unset value or an empty string) means "no restriction",
+                // so it is not treated as an old attribute.
+                // 旧トグル（真偽値）で保存された値は true のときだけ旧属性とみなす。
+                // false（および未設定・空文字）は「指定なし」なので旧属性扱いにしない
+                if (true === $value) {
+                    $has_old_attributes = true;
+                    break;
+                }
             }
         }
     }
@@ -167,17 +177,24 @@ function vk_dynamic_if_block_render_conditions($attributes, $content)
         return $content;
     }
 
-    // 条件評価の結果をキャッシュするためのキーを生成
-    $cache_key = 'vk_dynamic_if_block_' . md5(serialize($attributes) . serialize($content) . get_the_ID() . get_queried_object_id());
+    // Conditions that depend on per-request state must not be cached across requests.
+    // リクエストごとに変わる状態に依存する条件は、リクエストをまたいでキャッシュしてはいけない
+    $skip_cache = vk_dynamic_if_block_has_request_state_condition($attributes);
 
-    // キャッシュから結果を取得
-    $cached_result = wp_cache_get($cache_key, 'vk_dynamic_if_block');
-    if ($cached_result !== false) {
-        // キャッシュされた結果を使用
-        if ($cached_result === 'true') {
-            return vk_dynamic_if_block_extract_content_without_else($content);
-        } elseif ($cached_result === 'false') {
-            return vk_dynamic_if_block_extract_else_content($content);
+    $cache_key = '';
+    if (! $skip_cache) {
+        // 条件評価の結果をキャッシュするためのキーを生成
+        $cache_key = vk_dynamic_if_block_get_cache_key($attributes, $content, 'vk_dynamic_if_block_');
+
+        // キャッシュから結果を取得
+        $cached_result = wp_cache_get($cache_key, 'vk_dynamic_if_block');
+        if ($cached_result !== false) {
+            // キャッシュされた結果を使用
+            if ($cached_result === 'true') {
+                return vk_dynamic_if_block_extract_content_without_else($content);
+            } elseif ($cached_result === 'false') {
+                return vk_dynamic_if_block_extract_else_content($content);
+            }
         }
     }
 
@@ -216,8 +233,10 @@ function vk_dynamic_if_block_render_conditions($attributes, $content)
 
     $final_result = ($attributes['exclusion'] ? !$display : $display);
 
-    // 結果をキャッシュに保存（1分間有効）
-    wp_cache_set($cache_key, $final_result ? 'true' : 'false', 'vk_dynamic_if_block', 60);
+    if (! $skip_cache) {
+        // 結果をキャッシュに保存（1分間有効）
+        wp_cache_set($cache_key, $final_result ? 'true' : 'false', 'vk_dynamic_if_block', 60);
+    }
 
 
     // elseブロックの処理
@@ -246,17 +265,24 @@ function vk_dynamic_if_block_render_conditions($attributes, $content)
  */
 function vk_dynamic_if_block_render_old_attributes($attributes, $content)
 {
-    // 条件評価の結果をキャッシュするためのキーを生成
-    $cache_key = 'vk_dynamic_if_block_old_' . md5(serialize($attributes) . serialize($content) . get_the_ID() . get_queried_object_id());
+    // Conditions that depend on per-request state must not be cached across requests.
+    // リクエストごとに変わる状態に依存する条件は、リクエストをまたいでキャッシュしてはいけない
+    $skip_cache = vk_dynamic_if_block_has_request_state_condition($attributes);
 
-    // キャッシュから結果を取得
-    $cached_result = wp_cache_get($cache_key, 'vk_dynamic_if_block');
-    if ($cached_result !== false) {
-        // キャッシュされた結果を使用
-        if ($cached_result === 'true') {
-            return vk_dynamic_if_block_extract_content_without_else($content);
-        } elseif ($cached_result === 'false') {
-            return vk_dynamic_if_block_extract_else_content($content);
+    $cache_key = '';
+    if (! $skip_cache) {
+        // 条件評価の結果をキャッシュするためのキーを生成
+        $cache_key = vk_dynamic_if_block_get_cache_key($attributes, $content, 'vk_dynamic_if_block_old_');
+
+        // キャッシュから結果を取得
+        $cached_result = wp_cache_get($cache_key, 'vk_dynamic_if_block');
+        if ($cached_result !== false) {
+            // キャッシュされた結果を使用
+            if ($cached_result === 'true') {
+                return vk_dynamic_if_block_extract_content_without_else($content);
+            } elseif ($cached_result === 'false') {
+                return vk_dynamic_if_block_extract_else_content($content);
+            }
         }
     }
 
@@ -375,15 +401,17 @@ function vk_dynamic_if_block_render_old_attributes($attributes, $content)
     }
 
     // Mobile Device Check
-    if (!empty($attributes['showOnlyMobileDevice'])) {
-        $display = $display && wp_is_mobile();
-    }
+    // Delegate the three-value judgement (No restriction / Mobile Devices Only / PC Only) to the shared function.
+    // 「指定なし／モバイル端末のみ表示／PC表示のみ」の3値判定を共通関数に委譲する
+    $display = $display && vk_dynamic_if_block_check_mobile_device($attributes);
 
     // Exclusion Check
     $final_result = ($attributes['exclusion'] ? !$display : $display);
 
-    // 結果をキャッシュに保存（1分間有効）
-    wp_cache_set($cache_key, $final_result ? 'true' : 'false', 'vk_dynamic_if_block', 60);
+    if (! $skip_cache) {
+        // 結果をキャッシュに保存（1分間有効）
+        wp_cache_set($cache_key, $final_result ? 'true' : 'false', 'vk_dynamic_if_block', 60);
+    }
 
     // elseブロックの処理
     if ($final_result) {
@@ -398,6 +426,185 @@ function vk_dynamic_if_block_render_old_attributes($attributes, $content)
 
         return $result_content;
     }
+}
+
+/**
+ * Build the cache key for the display judgement.
+ *
+ * The key is built from the block attributes, the block content, the current post and the
+ * queried object. Note that pages where both get_the_ID() and get_queried_object_id() are
+ * unavailable (search results, 404, post type archives, etc.) produce the same key.
+ *
+ * 表示判定の結果をキャッシュするためのキーを組み立てる。
+ * ブロックの属性・中身・表示中の投稿・クエリ対象から組み立てる。
+ * ただし get_the_ID() と get_queried_object_id() のどちらも得られないページ
+ * （検索結果・404・投稿タイプアーカイブなど）同士では同じキーになる点に注意。
+ *
+ * @param array  $attributes Block attributes. / ブロックの属性。
+ * @param string $content    Block content. / ブロックの中身。
+ * @param string $prefix     Key prefix. / キーの接頭辞。
+ *
+ * @return string Cache key. / キャッシュキー。
+ */
+function vk_dynamic_if_block_get_cache_key($attributes, $content, $prefix)
+{
+    return $prefix . md5(serialize($attributes) . serialize($content) . get_the_ID() . get_queried_object_id());
+}
+
+/**
+ * Get the condition types that depend on per-request state.
+ *
+ * The result of these condition types changes per request even when the block attributes,
+ * the block content and the current post are exactly the same, because they depend on the
+ * device, the login state, the capability of the current user, the current time, or the
+ * locale of the visitor.
+ * They must never be shared between requests through a persistent object cache.
+ *
+ * これらの条件タイプは、ブロックの属性・中身・表示中の投稿がまったく同じでも、
+ * 端末種別・ログイン状態・ユーザー権限・現在時刻・訪問者の言語に依存するため、
+ * リクエストごとに結果が変わる。
+ * 永続オブジェクトキャッシュでリクエストをまたいで共有してはいけない。
+ *
+ * @return array List of condition type slugs. / 条件タイプのスラッグ一覧。
+ */
+function vk_dynamic_if_block_get_request_state_condition_types()
+{
+    return array(
+        // Device type (wp_is_mobile()). / 端末種別（wp_is_mobile()）
+        'mobileDevice',
+        // Login state (is_user_logged_in()). / ログイン状態（is_user_logged_in()）
+        'loginUser',
+        // Capability of the current user. / 現在のユーザーの権限
+        'userRole',
+        // Current time. / 現在時刻
+        'period',
+        // Locale. get_locale() goes through the 'locale' filter, so multilingual plugins
+        // such as Polylang and WPML make it vary by visitor.
+        // 言語。get_locale() は 'locale' フィルターを通るため、Polylang や WPML などの
+        // 多言語プラグインが入った環境では訪問者ごとに値が変わる
+        'language',
+    );
+}
+
+/**
+ * Check whether the given condition list contains a request state dependent condition.
+ *
+ * Each element of the list may hold a nested condition list under the 'conditions' key,
+ * so the list is scanned recursively.
+ *
+ * 各要素は 'conditions' キーに入れ子の条件配列を持つことがあるため、再帰的に走査する。
+ *
+ * @param mixed $conditions Condition list. / 条件の配列。
+ *
+ * @return bool True when at least one request state dependent condition is found. / リクエスト状態に依存する条件が1つでもあれば true。
+ */
+function vk_dynamic_if_block_has_request_state_condition_in_conditions($conditions)
+{
+    if (! is_array($conditions)) {
+        return false;
+    }
+
+    $request_state_types = vk_dynamic_if_block_get_request_state_condition_types();
+
+    foreach ($conditions as $condition) {
+        if (! is_array($condition)) {
+            continue;
+        }
+
+        // Check the condition type of this element. / この要素自身の条件タイプを判定する
+        if (isset($condition['type']) && in_array($condition['type'], $request_state_types, true)) {
+            return true;
+        }
+
+        // Scan the nested condition list. / 入れ子の条件配列を走査する
+        if (
+            isset($condition['conditions'])
+            && vk_dynamic_if_block_has_request_state_condition_in_conditions($condition['conditions'])
+        ) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/**
+ * Check whether the given block attributes contain a request state dependent condition.
+ *
+ * Supports both the current attribute structure ('conditions' / 'groups') and the legacy
+ * attribute structure, so that both render functions can share this single judgement.
+ *
+ * 現行の属性構造（'conditions' / 'groups'）と旧属性構造の両方に対応し、
+ * 2つのレンダー関数が同じ判定を共有できるようにしている。
+ *
+ * @param mixed $attributes Block attributes. / ブロックの属性。
+ *
+ * @return bool True when the block must not be cached. / キャッシュしてはいけない場合に true。
+ */
+function vk_dynamic_if_block_has_request_state_condition($attributes)
+{
+    if (! is_array($attributes)) {
+        return false;
+    }
+
+    // Current structure: the 'conditions' list. / 現行構造: 'conditions' の配列
+    if (
+        isset($attributes['conditions'])
+        && vk_dynamic_if_block_has_request_state_condition_in_conditions($attributes['conditions'])
+    ) {
+        return true;
+    }
+
+    // Current structure: each group holds its own 'conditions' list. / 現行構造: 各グループが持つ 'conditions' の配列
+    if (isset($attributes['groups']) && is_array($attributes['groups'])) {
+        foreach ($attributes['groups'] as $group) {
+            if (
+                is_array($group)
+                && isset($group['conditions'])
+                && vk_dynamic_if_block_has_request_state_condition_in_conditions($group['conditions'])
+            ) {
+                return true;
+            }
+        }
+    }
+
+    // Legacy structure: capability of the current user. / 旧構造: 現在のユーザーの権限
+    if (! empty($attributes['userRole'])) {
+        return true;
+    }
+
+    // Legacy structure: login state. / 旧構造: ログイン状態
+    if (! empty($attributes['showOnlyLoginUser'])) {
+        return true;
+    }
+
+    // Legacy structure: locale.
+    // Matches the evaluation in vk_dynamic_if_block_render_old_attributes(), which skips
+    // the check when the value is empty or 'none' ("no restriction").
+    // 旧構造: 言語。vk_dynamic_if_block_render_old_attributes() の評価と同じく、
+    // 空値と 'none'（指定なし）のときは判定自体が行われないため対象外とする
+    if (! empty($attributes['ifLanguage']) && 'none' !== $attributes['ifLanguage']) {
+        return true;
+    }
+
+    // Legacy structure: current time.
+    // 'none' and empty values mean "no restriction", so they are not request state dependent.
+    // 旧構造: 現在時刻。'none' や空値は「指定なし」なのでリクエスト状態に依存しない
+    if (! empty($attributes['periodDisplaySetting']) && 'none' !== $attributes['periodDisplaySetting']) {
+        return true;
+    }
+
+    // Legacy structure: device type.
+    // Only the values that actually restrict the display are treated as request state dependent,
+    // in the same way as vk_dynamic_if_block_check_mobile_device().
+    // 旧構造: 端末種別。vk_dynamic_if_block_check_mobile_device() と同じく、
+    // 実際に表示を制限する値のみをリクエスト状態に依存するものとして扱う
+    $device_type = $attributes['showOnlyMobileDevice'] ?? false;
+    if (true === $device_type || 'mobileOnly' === $device_type || 'pcOnly' === $device_type) {
+        return true;
+    }
+
+    return false;
 }
 
 /**
@@ -819,14 +1026,51 @@ function vk_dynamic_if_block_check_login_user($values)
 /**
  * Check device type condition.
  *
- * @param array $values Condition values.
+ * 'showOnlyMobileDevice' can hold one of the following values.
+ * - true (boolean) or 'mobileOnly' (string): Mobile Devices Only (compatible with the old toggle ON).
+ * - 'pcOnly' (string): PC Only (newly added option).
+ * - anything else (false, unset, 'none', empty string, etc.): No restriction (always display; compatible with the old toggle OFF / unset).
+ *
+ * Automatically converting old data saved with the boolean toggle to "PC Only" risks
+ * unintentionally hiding content on mobile devices, so legacy false/unset values are
+ * always treated as "No restriction" (never auto-converted to pcOnly).
+ *
+ * 'showOnlyMobileDevice' は次の値を取り得る。
+ * - true（真偽値）または 'mobileOnly'（文字列）: モバイル端末のみ表示（旧トグルONと互換）
+ * - 'pcOnly'（文字列）                        : PC表示のみ（新規追加の選択肢）
+ * - 上記以外（false・未設定・'none'・空文字など）: 指定なし（常に表示。旧トグルOFF・未設定と互換）
+ *
+ * 旧仕様（真偽値のトグル）で保存された既存データを「PC表示のみ」へ
+ * 自動変換すると、意図せずモバイル端末で非表示になる事故につながるため、
+ * 旧 false・未設定の値は必ず「指定なし」として扱う（自動的に pcOnly にはしない）。
+ *
+ * This function reads 'showOnlyMobileDevice' directly from the given array. It works
+ * whether the caller passes the new-format $condition['values'] or the legacy
+ * $attributes array as a whole, as long as 'showOnlyMobileDevice' is a top-level key.
+ *
+ * この関数は渡された配列から直接 'showOnlyMobileDevice' を読み取る。
+ * 新形式の $condition['values'] を渡しても、旧形式の $attributes 全体を
+ * 渡しても、そのキーが直下にあれば同様に動作する。
+ *
+ * @param array $values Array containing the 'showOnlyMobileDevice' key (either $condition['values'] or the whole $attributes array). / 'showOnlyMobileDevice' キーを含む配列（$condition['values'] または $attributes 全体のいずれか）。
  *
  * @return bool Evaluation result.
  */
 function vk_dynamic_if_block_check_mobile_device($values)
 {
-    return !($values['showOnlyMobileDevice'] ?? false)
-        || wp_is_mobile();
+    $device_type = $values['showOnlyMobileDevice'] ?? false;
+
+    if (true === $device_type || 'mobileOnly' === $device_type) {
+        return wp_is_mobile();
+    }
+
+    if ('pcOnly' === $device_type) {
+        return !wp_is_mobile();
+    }
+
+    // false, unset, 'none', empty string, etc. mean "No restriction" and should always display.
+    // false・未設定・'none'・空文字などは「指定なし」として常に表示する
+    return true;
 }
 
 /*
@@ -1023,6 +1267,85 @@ function vk_dynamic_if_block_get_page_select_options()
 }
 
 /**
+ * Check whether the block editor reads the inner blocks template from the block type settings.
+ *
+ * WordPress 7.2 (Gutenberg 23.8.0) deprecated passing a template to InnerBlocks, and reads the
+ * template declared in the block type settings instead. Older editors ignore the block type
+ * setting, so judging them as supported would insert the block without its child blocks and
+ * without any error. Only versions known to include the change are therefore treated as
+ * supported, and anything else only leaves the deprecation warning.
+ *
+ * Without the Gutenberg plugin, the WordPress version is judged as follows:
+ * - Before 7.2: unsupported.
+ * - 7.2 (including 7.2.x): supported for the final release and release candidates (RC + number),
+ *   because no features are added after the first release candidate. Alpha, beta and unknown
+ *   suffixes are unsupported, because a build made before the change was merged cannot be told
+ *   apart from one made after it.
+ * - 7.3 or later: supported even for pre-releases, because they include what 7.2 added.
+ *
+ * WordPress 7.2（Gutenberg 23.8.0）で InnerBlocks に template を渡す書き方が非推奨になり、
+ * ブロックの設定で宣言した template が読まれるようになった。古いエディタはブロックの設定の
+ * template を読まないため、対応と誤判定するとエラーも出ずに子ブロックが並ばなくなる。
+ * そのため変更が入っていると確認できるバージョンだけを対応とし、それ以外は未対応として扱う
+ * （未対応と誤判定しても警告が残るだけで済む）。
+ *
+ * Gutenberg プラグインが無いときは、WordPress のバージョンで次のように判定する。
+ * - 7.2 より前: 未対応。
+ * - 7.2（7.2.x を含む）: 正式版とリリース候補（RC + 数字）は対応。最初のリリース候補より後に
+ *   機能は追加されないため。alpha・beta・未知の接尾辞は、変更が取り込まれる前に作られたビルドと
+ *   後に作られたビルドを見分けられないため未対応。
+ * - 7.3 以降: 7.2 で入った変更を含むため、プレリリースでも対応。
+ *
+ * @param string $wp_version        WordPress version, such as '7.2' or '7.2-RC2'. / WordPress のバージョン（'7.2' や '7.2-RC2' など）。
+ * @param string $gutenberg_version Version of the Gutenberg plugin, or an empty string when the plugin is not active. / Gutenberg プラグインのバージョン。プラグインが有効でなければ空文字。
+ *
+ * @return bool True when the block type template is supported. / ブロックの設定の template に対応していれば true。
+ */
+function vk_dynamic_if_block_is_block_type_template_supported($wp_version, $gutenberg_version)
+{
+    if (! is_string($wp_version) || ! is_string($gutenberg_version)) {
+        return false;
+    }
+
+    // With the Gutenberg plugin active, the editor comes from the plugin, so judge by its version
+    // (WordPress 7.2 with an older Gutenberg plugin does not read the block type template).
+    // Gutenberg プラグインが有効なときはエディタがプラグイン側のものになるため、そのバージョンで判定する
+    // （WordPress 7.2 でも Gutenberg プラグインが古ければ、ブロックの設定の template は読まれない）
+    if ('' !== $gutenberg_version) {
+        return version_compare($gutenberg_version, '23.8.0', '>=');
+    }
+
+    // Split the version into major, minor and the suffix after '-' (such as 'RC2').
+    // An unexpected format is treated as unsupported.
+    // メジャー・マイナーと「-」以降の接尾辞（'RC2' など）に分ける。想定外の形は未対応として扱う
+    if (! preg_match('/^(\d+)\.(\d+)(?:\.\d+)*(?:-(.+))?$/', $wp_version, $matches)) {
+        return false;
+    }
+
+    // Compare major and minor as integers, not with version_compare(), which is affected by the
+    // number of parts (it judges '7.2.0' as higher than '7.2').
+    // version_compare() は桁数の違いに影響される（'7.2.0' を '7.2' より大きいと判定する）ため、
+    // メジャー・マイナーを整数で比べる
+    $major  = (int) $matches[1];
+    $minor  = (int) $matches[2];
+    $suffix = isset($matches[3]) ? $matches[3] : '';
+
+    // Before 7.2. / 7.2 より前
+    if ($major < 7 || ( 7 === $major && $minor < 2 )) {
+        return false;
+    }
+
+    // 7.3 or later, including pre-releases. / 7.3 以降（プレリリースを含む）
+    if (7 < $major || 2 < $minor) {
+        return true;
+    }
+
+    // 7.2: only the final release and release candidates (RC + number).
+    // 7.2: 正式版とリリース候補（RC + 数字）だけを対応とする
+    return '' === $suffix || 1 === preg_match('/^RC\d+$/i', $suffix);
+}
+
+/**
  * Set localize script data.
  *
  * @return void
@@ -1163,6 +1486,14 @@ function vk_dynamic_if_block_set_localize_script()
     // ページ選択オプション
     $page_options = vk_dynamic_if_block_get_page_select_options();
 
+    // Whether the editor reads the inner blocks template from the block type settings.
+    // 子ブロックの初期配置（template）をエディタがブロックの設定から読むか
+    global $wp_version;
+    $is_block_type_template_supported = vk_dynamic_if_block_is_block_type_template_supported(
+        is_string($wp_version) ? $wp_version : '',
+        defined('GUTENBERG_VERSION') ? (string) GUTENBERG_VERSION : ''
+    );
+
     wp_localize_script(
         'vk-dynamic-if-block',
         'vkDynamicIfBlockLocalizeData',
@@ -1174,7 +1505,10 @@ function vk_dynamic_if_block_set_localize_script()
             'currentSiteLanguage' => get_locale(),
             'taxonomySelectOptions' => $taxonomy_options,
             'termSelectOptions' => $term_options,
-            'pageSelectOptions' => $page_options
+            'pageSelectOptions' => $page_options,
+            // wp_localize_script() turns this boolean into '1' or '', and src/index.js compares it with '1'.
+            // wp_localize_script() でこの真偽値は '1' か '' になり、src/index.js は '1' と比べて判定する
+            'isBlockTypeTemplateSupported' => $is_block_type_template_supported,
         ]
     );
 }
