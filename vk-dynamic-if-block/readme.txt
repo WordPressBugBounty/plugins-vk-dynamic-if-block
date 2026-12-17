@@ -4,7 +4,7 @@ Tags: dynamic block, if, Conditional branch, Conditional Display, Custom Field, 
 Requires at least: 6.4
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.7.0
+Stable tag: 1.8.0
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -34,6 +34,16 @@ However, by nesting Dynamic If Blocks, various conditional branching can be hand
 3. Dynamic If block in the site editor.
 
 == Changelog ==
+
+= 1.8.0 =
+* [ New Feature ] Add a "Post Field" condition that shows the content only when the excerpt or the featured image is set.
+* [ New Feature ] Add an option to also display the block on the child pages or all subpages of the selected pages.
+* [ Bug Fix ] Show "No restriction" instead of the internal condition name in the label at the top right of the Dynamic If block when a condition is left unset.
+* [ Bug Fix ][ Dynamic If ] Fix the "Number of days from the date of publication" display period hiding the content too early or too late by the site's timezone offset.
+* [ Bug Fix ][ Dynamic If ] Cache language choices to avoid waiting for WordPress.org on every editor load.
+* [ Bug Fix ][ Dynamic If ] Fix the Dynamic If block being shown or hidden based on the result for another page (such as search results, 404 or archive pages) on sites using a persistent object cache such as Redis.
+* [ Bug Fix ][ Dynamic If ] Fix the else content of a nested Dynamic If block being mistaken for the outer block's else, which showed content that did not match the settings.
+* [ Bug Fix ][ Dynamic If ] Improve how the else content of the Dynamic If block is detected.
 
 = 1.7.0 =
 * [ Spec Change ] Change the "Mobile Device Only" condition to a "Device Type" selector with No restriction, Mobile Devices Only, and PC Only options.
